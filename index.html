@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Haddi X-ray simulator</title>
+<meta name="claude:search" content="A simulated X-ray scanner for learning human bones, written in Hinglish. Drag a scanner lens over a drawn body, hand, foot or skull, or over your own photo, and tap a bone to read its details. It is a drawing, not a real X-ray. Includes a searchable list of all 206 adult bones.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one-screen app. Header, mode tabs, view chips, lightbox stage, controls; details as a bottom sheet. Single dark theme: a radiology lightbox. */
+:root{color-scheme:dark;--film:#04090f;--panel:#0d1824;--line:#213547;--bone:#dcefff;--mute:#8aa4b8;--scan:#46d4ee;--pick:#ffb640;--disp:'Barlow Semi Condensed','Arial Narrow',sans-serif;--body:'IBM Plex Sans',system-ui,sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--film);color:var(--bone);font:14px/1.5 var(--body);overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 12px;touch-action:manipulation}
+:focus-visible{outline:2px solid var(--scan);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{position:relative;height:100%;max-width:620px;margin:0 auto;display:flex;flex-direction:column;padding:8px 16px;gap:8px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{font:700 23px/1.1 var(--disp);letter-spacing:.01em}
+header p{font-size:11px;color:var(--pick)}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.seg button{padding:0 2px;white-space:nowrap;font-size:13px}
+#modes button[aria-pressed=true]{background:var(--scan);border-color:var(--scan);color:#032029;font-weight:600}
+#views button{min-height:32px;background:none;color:var(--mute)}
+#views button[aria-pressed=true]{color:var(--bone);border-color:var(--bone)}
+#stage{position:relative;flex:1;min-height:200px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:radial-gradient(ellipse at 50% 40%,#0b1a28,#04090f 75%)}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#ctl{min-height:40px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mute);flex-wrap:wrap}
+#ctl label{display:flex;align-items:center;gap:6px;flex:1;min-width:120px}
+input[type=range]{flex:1;min-width:0;accent-color:var(--scan)}
+.file{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:1px solid var(--scan);border-radius:8px;color:var(--bone);cursor:pointer;font-size:13px}
+.file{flex:none}#ctl label.file{flex:0 0 auto;min-width:0}
+.file input{position:absolute;width:1px;height:1px;opacity:0}
+.file:focus-within{outline:2px solid var(--scan)}
+</style>
+<div id="app">
+<header>
+  <div><h1>Haddi X-ray</h1><p>Simulation hai, asli X-ray nahi</p></div>
+  <button id="openList">206 haddiyan</button>
+</header>
+<nav class="seg" id="modes" aria-label="Scan mode">
+  <button data-mode="lens" aria-pressed="true">Scanner</button>
+  <button data-mode="sweep" aria-pressed="false">Auto scan</button>
+  <button data-mode="full" aria-pressed="false">Poora X-ray</button>
+  <button data-mode="photo" aria-pressed="false">Meri photo</button>
+</nav>
+<nav class="seg" id="views" aria-label="Body part">
+  <button data-view="body" aria-pressed="true">Poora body</button>
+  <button data-view="skull" aria-pressed="false">Khopdi</button>
+  <button data-view="hand" aria-pressed="false">Haath</button>
+  <button data-view="foot" aria-pressed="false">Pair</button>
+</nav>
+<div id="stage"><canvas id="cv" role="img" aria-label="X-ray scanner. Haddi par tap karke detail dekhein, ya 206 haddiyan list kholein."></canvas></div>
+<div id="ctl">
+  <label id="cLens">Scanner size <input type="range" id="lensSize" min="90" max="320" value="180"></label>
+  <span id="cTap">Haddi par tap karo</span>
+  <button id="again" hidden>Dobara scan karo</button>
+  <span id="cPhoto" hidden style="display:contents">
+    <label class="file">Camera<input type="file" id="cam" accept="image/*" capture="environment"></label>
+    <label class="file">Gallery<input type="file" id="gal" accept="image/*"></label>
+    <button id="dragWhat" aria-pressed="false">Ungli se: scanner</button>
+    <label>Size <input type="range" id="pScale" min="20" max="300" value="100"></label>
+    <label>Ghumao <input type="range" id="pRot" min="-180" max="180" value="0"></label>
+  </span>
+</div>
+
+<style>
+.sheet{position:absolute;left:8px;right:8px;bottom:8px;max-height:46%;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--pick);border-radius:12px;padding:12px 14px;box-shadow:0 -8px 30px #000a}
+.sheet h2{font:700 22px/1.15 var(--disp)}
+.top{display:flex;gap:8px;justify-content:space-between;align-items:flex-start}
+.sub{color:var(--pick);font-weight:500}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chips span{border:1px solid var(--line);border-radius:99px;padding:1px 9px;font-size:12px;color:var(--mute)}
+dt{color:var(--scan);font-size:12px;font-weight:600;margin-top:6px}
+#zoomBtn{margin-top:10px;width:100%;border-color:var(--pick)}
+#list{position:absolute;inset:0;background:var(--film);display:flex;flex-direction:column;padding:12px 16px;gap:8px;z-index:2}
+#q{min-height:40px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:0 12px;width:100%}
+#rows{overflow-y:auto;flex:1}
+#rows h3{font:600 15px var(--disp);color:var(--scan);margin:12px 0 4px}
+#rows button{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:7px 2px;font-variant-numeric:tabular-nums}
+#rows small{color:var(--mute);display:block}
+</style>
+<section class="sheet" id="sheet" hidden aria-live="polite">
+  <div class="top"><div><h2 id="dName"></h2><div class="sub" id="dHi"></div></div><button id="closeSheet" aria-label="Band karo">✕</button></div>
+  <div class="chips" id="dChips"></div>
+  <dl><dt>Kya karti hai</dt><dd id="dWork"></dd><dt>Dilchasp baat</dt><dd id="dFact"></dd><dt>Aam chot ya dikkat</dt><dd id="dHurt"></dd></dl>
+  <button id="zoomBtn" hidden></button>
+</section>
+<div id="list" hidden>
+  <div class="top"><h2 style="font:700 22px var(--disp)">Adult sharir ki 206 haddiyan</h2><button id="closeList" aria-label="List band karo">✕</button></div>
+  <input id="q" type="search" placeholder="Naam likho: femur, pasli, haath..." aria-label="Haddi khojo" autocomplete="off">
+  <div id="rows"></div>
+</div>
+</div>
+
+<script>
+'use strict';
+/* ---------- Haddiyon ka data: [English, aam naam, ginti, hissa, size, kaam, fact, chot, view] ---------- */
+const D={};
+const add=(id,n,h,c,r,s,k,f,i,v,g)=>D[id]={id,n,h,c,r,s,k,f,i,v:v||'body',g:!!g};
+add('frontal','Frontal bone','Maathe ki haddi',1,'Khopdi','','Maatha banati hai aur dimaag ke aage wale hisse ko bachati hai.','Bachpan me yeh do hisson me hoti hai jo baad me jud jaati hain.','Sir par seedhi chot se fracture.','skull');
+add('parietal','Parietal bone','Sir ke upar ki haddi',2,'Khopdi','','Khopdi ki chhat aur side banati hain.','Dono parietal beech me sagittal suture se judi hoti hain.','Girne par khopdi ke fracture me aksar shaamil.','skull');
+add('temporal','Temporal bone','Kanpati ki haddi',2,'Khopdi','','Kaan ke andar ke hisson ko surakshit rakhti hai aur jabde ka joint banati hai.','Iska petrous hissa sharir ki sabse sakht haddiyon me gina jaata hai.','Side se chot lagne par sunne par asar ho sakta hai.','skull');
+add('occipital','Occipital bone','Sir ke peeche ki haddi',1,'Khopdi','','Sir ka peechla hissa aur neeche ka aadhar banati hai.','Isme bada chhed (foramen magnum) hai jahan se spinal cord nikalti hai.','Peeche girne se chot.','skull');
+add('sphenoid','Sphenoid bone','Titli jaisi haddi',1,'Khopdi','','Khopdi ke beech me baaki cranial haddiyon ko jodti hai.','Iska aakaar titli jaisa hai aur isme pituitary gland ki jagah hoti hai.','Gehri sir ki chot me fracture.','skull');
+add('ethmoid','Ethmoid bone','Naak ke peeche ki haddi',1,'Khopdi','','Aankhon ke beech, naak ki chhat aur deewar banati hai.','Sungne wali nasein iske chhote chhedon se guzarti hain.','Naak aur chehre ki zor ki chot.','skull');
+add('nasal','Nasal bone','Naak ki haddi',2,'Chehra','lagbhag 2.5 cm','Naak ka upri pul banati hain.','Naak ka neeche wala naram hissa haddi nahi, cartilage hai.','Chehre par sabse zyada tootne wali haddiyon me se ek.','skull');
+add('maxilla','Maxilla','Upar ka jabda',2,'Chehra','','Upar ke daant, taalu aur aankh ke neeche ka hissa banati hai.','Iske andar bada maxillary sinus hota hai.','Sinus infection me yahan dard hota hai.','skull');
+add('zygomatic','Zygomatic bone','Gaal ki haddi',2,'Chehra','','Gaal ka ubhaar aur aankh ke gaddhe ki side banati hai.','Chehre ki chaudai isi se tay hoti hai.','Mukke ya accident se fracture.','skull');
+add('mandible','Mandible','Neeche ka jabda',1,'Chehra','','Neeche ke daant pakadti hai; chabane aur bolne me hilti hai.','Chehre ki sabse mazboot haddi; kaan ki chhoti haddiyon ke alawa khopdi me yahi hilti hai.','Jabda tootna ya joint khisakna.','body');
+add('lacrimal','Lacrimal bone','Aansu wali haddi',2,'Chehra','naakhoon jitni','Aankh ke andar wale kone me aansu ki nali ko sahara deti hai.','Chehre ki sabse chhoti haddi.','Orbit ki chot me aansu nali rukna.','skull');
+add('palatine','Palatine bone','Taalu ki haddi',2,'Chehra','','Sakht taalu ka peechla hissa banati hain.','Inka aakaar English ke L jaisa hota hai.','Cleft palate me taalu poora nahi judta.','skull');
+add('concha','Inferior nasal concha','Naak ke andar ki parat',2,'Chehra','','Saans ki hawa ko garam aur nam karti hai.','Ghumavdaar aakaar se hawa ko zyada satah milti hai.','Sujan se naak band lagti hai.','skull');
+add('vomer','Vomer','Naak ki beech ki deewar',1,'Chehra','','Naak ke dono raaston ko alag karne wali deewar ka hissa.','Latin me vomer ka matlab hal ka phaal hota hai.','Deviated septum me deewar tedhi hoti hai.','skull');
+add('malleus','Malleus','Hathoda (kaan)',2,'Kaan','lagbhag 8 mm','Kaan ke parde ki kampan aage pahunchati hai.','Iska aakaar hathode jaisa hai.','Infection ya zor ke dhamake se sunne par asar.','skull');
+add('incus','Incus','Nihai (kaan)',2,'Kaan','lagbhag 7 mm','Malleus se kampan lekar stapes ko deti hai.','Lohaar ki nihai jaisi shakal.','Sir ki chot se apni jagah se hat sakti hai.','skull');
+add('stapes','Stapes','Rakaab (kaan)',2,'Kaan','lagbhag 3 mm','Kampan ko andar wale kaan tak pahunchati hai.','Sharir ki sabse chhoti haddi.','Otosclerosis me yeh jam jaati hai aur sunai kam deta hai.','skull');
+add('hyoid','Hyoid','Gale ki U haddi',1,'Gala','','Zubaan ko sahara deti hai; nigalne aur bolne me madad.','Yeh kisi doosri haddi se seedhe nahi judi, muscles aur ligaments se latki hai.','Gale par zor ke dabaav se toot sakti hai.','body');
+add('cervical','Cervical vertebrae (C1–C7)','Gardan ki reedh',7,'Reedh','','Sir ko sambhalti aur ghumati hain.','Giraffe ki lambi gardan me bhi 7 hi hoti hain. Pehli do ke naam Atlas aur Axis hain.','Jhatka (whiplash), cervical spondylosis.');
+add('thoracic','Thoracic vertebrae (T1–T12)','Peeth ki reedh',12,'Reedh','','Pasliyon ko pakadti hain.','Har thoracic vertebra se pasliyon ka ek joda juda hota hai.','Jhuk kar baithne se dard; budhape me dabna.');
+add('lumbar','Lumbar vertebrae (L1–L5)','Kamar ki reedh',5,'Reedh','','Upar ke sharir ka zyadatar wazan uthati hain.','Reedh ke sabse bade vertebra yahin hote hain.','Slip disc aam taur par L4–L5 ya L5–S1 par.');
+add('sacrum','Sacrum','Kamar ke neeche ki tikon haddi',1,'Reedh','','Reedh ko pelvis se jodti hai.','Bachpan ke 5 vertebra judkar ek banti hai.','Girne ya pregnancy me joint ka dard.');
+add('coccyx','Coccyx','Poonchh ki haddi',1,'Reedh','','Baithte samay sahara aur muscles ka jodne ka point.','Aam taur par 3–5 chhote vertebra judkar banti hai.','Kulhe ke bal girne par bahut dard.');
+add('sternum','Sternum','Chhati ki beech wali haddi',1,'Chhati','lagbhag 17 cm','Pasliyon ko aage se jodti hai aur dil ko bachati hai.','CPR me isi ke neeche wale aadhe hisse par dabaate hain.','Steering wheel jaisi takkar se fracture.');
+add('ribs','Ribs','Pasliyan',24,'Chhati','','Dil aur phephdon ka pinjra; saans lene me hilti hain.','12 jode: 7 true, 3 false aur 2 floating.','Girne ya takkar se crack; saans lete dard.');
+add('clavicle','Clavicle','Hansli',2,'Kandha','lagbhag 15 cm','Haath ko dhad se door tika kar rakhti hai.','Janam se pehle sabse pehle haddi banna shuru karne walon me se ek.','Kandhe ke bal girne par bahut aam fracture.');
+add('scapula','Scapula','Kandhe ki pankh haddi',2,'Kandha','','Haath ko ghumane wali muscles ka base.','Lagbhag 17 muscles isse judi hoti hain.','Kam tootti hai; tootne ke liye zor ki chot chahiye.');
+add('humerus','Humerus','Baazu ki haddi',2,'Haath','lagbhag 30 cm','Kandhe se kohni tak; uthane aur ghumane me lever.','Kohni ka “funny bone” jhatka asal me ulnar nerve ka hai.','Girne par kandhe ke paas ya beech me fracture.');
+add('radius','Radius','Kalai ki angoothe wali haddi',2,'Haath','lagbhag 24 cm','Kalai ko ghumane me ulna ke upar ghoomti hai.','Angoothe ki taraf wali haddi.','Haath ke bal girne par kalai ka Colles fracture.');
+add('ulna','Ulna','Kohni wali haddi',2,'Haath','lagbhag 26 cm','Kohni ka mukhya joint banati hai.','Kohni ki nok ulna ka hi sira hai.','Seedhi maar se beech me fracture.');
+add('mc','Metacarpals','Hatheli ki haddiyan',10,'Haath','','Hatheli ka dhaancha; ungliyon ko kalai se jodti hain.','Mutthi band karne par jo knuckle dikhte hain, woh inke sire hain.','Mukka maarne se 5th metacarpal ka “boxer’s fracture”.');
+add('hph','Phalanges (haath)','Ungliyon ki haddiyan',28,'Haath','','Pakadne aur baareek kaam karne deti hain.','Har ungli me 3, angoothe me sirf 2.','Darwaze me dabna, jam jaana, fracture.');
+add('hip','Hip bone','Koolhe ki haddi',2,'Pelvis','','Dhad ka wazan pairon tak pahunchati hai aur pet ke neeche ke ang bachati hai.','Ilium, ischium aur pubis judkar ek banti hai.','Budhape me girne par fracture.');
+add('femur','Femur','Jaangh ki haddi',2,'Pair','lagbhag 45 cm','Khade hone, chalne, daudne me poora wazan uthati hai.','Sharir ki sabse lambi aur sabse mazboot haddi.','Budhape me iski gardan (neck of femur) tootna aam hai.');
+add('patella','Patella','Ghutne ki katori',2,'Pair','lagbhag 4–5 cm','Ghutne ko bachati hai aur jaangh ki muscle ki taakat badhati hai.','Muscle ke tendon ke andar bani sabse badi sesamoid haddi.','Katori khisakna ya ghutne ke bal girne se toot na.');
+add('tibia','Tibia','Pindli ki badi haddi',2,'Pair','lagbhag 36 cm','Ghutne se takhne tak wazan uthati hai.','Sharir ki doosri sabse lambi haddi.','Shin splints aur khel me fracture.');
+add('fibula','Fibula','Pindli ki patli haddi',2,'Pair','lagbhag 35 cm','Takhne ko sthir rakhti hai aur muscles jodti hai.','Wazan ka bahut thoda hissa uthati hai.','Takhna mudne par neeche se fracture.');
+const carp=(id,n,h,f,i)=>add(id,n,h,2,'Kalai','','Kalai ko har disha me mudne deti hai.',f,i,'hand');
+carp('scaphoid','Scaphoid','Naav jaisi kalai haddi','Angoothe ki taraf; khoon kam milne se dheere judti hai.','Kalai ki sabse zyada tootne wali chhoti haddi.');
+carp('lunate','Lunate','Chaand jaisi haddi','Naam chaand (luna) se aaya hai.','Apni jagah se khisakna.');
+carp('triquetrum','Triquetrum','Tikon kalai haddi','Pyramid jaisa aakaar.','Girne se chhota tukda toot na.');
+carp('pisiform','Pisiform','Matar jaisi haddi','Matar ke daane jaisi aur tendon ke andar bani.','Hatheli ke bal girne se chot.');
+carp('trapezium','Trapezium','Angoothe ke neeche ki haddi','Angoothe ka saddle joint banati hai, isliye angootha itna ghoomta hai.','Angoothe ke joint me arthritis.');
+carp('trapezoid','Trapezoid','Chhoti wedge haddi','Neeche wali qataar ki sabse chhoti.','Bahut kam tootti hai.');
+carp('capitate','Capitate','Kalai ki beech wali haddi','Kalai ki sabse badi haddi.','Zor se girne par fracture.');
+carp('hamate','Hamate','Hook wali haddi','Isme ek ubhra hua hook hota hai.','Bat ya racquet se hook tootna.');
+add('talus','Talus','Takhne ki haddi',2,'Pair ka panja','','Pindli ka wazan panje par utaarti hai.','Isse koi muscle nahi judti.','Ooncha girne par fracture.','foot');
+add('calcaneus','Calcaneus','Edi ki haddi',2,'Pair ka panja','','Chalte samay pehli takkar sehti hai.','Panje ki sabse badi haddi.','Oonchai se koodne par toot na; edi me spur.','foot');
+add('navicular','Navicular','Naav jaisi panje ki haddi',2,'Pair ka panja','','Pair ki arch banane me madad.','Naam chhoti naav se aaya hai.','Khiladiyon me stress fracture.','foot');
+add('cuboid','Cuboid','Cube jaisi haddi',2,'Pair ka panja','','Pair ke bahar wali side ko sahara.','Lagbhag cube jaisa aakaar.','Takhna mudne par chot.','foot');
+add('cunm','Medial cuneiform','Andar wali wedge haddi',2,'Pair ka panja','','Angoothe ke metatarsal ko tikati hai.','Teeno cuneiform me sabse badi.','Midfoot ki moch.','foot');
+add('cuni','Intermediate cuneiform','Beech wali wedge haddi',2,'Pair ka panja','','Doosri ungli ke metatarsal ko tikati hai.','Teeno me sabse chhoti.','Midfoot ki moch.','foot');
+add('cunl','Lateral cuneiform','Bahar wali wedge haddi',2,'Pair ka panja','','Teesri ungli ke metatarsal ko tikati hai.','Cuneiform ka matlab wedge jaisa.','Midfoot ki moch.','foot');
+add('mt','Metatarsals','Panje ki lambi haddiyan',10,'Pair ka panja','','Arch banati hain aur kadam badhate samay dhakka deti hain.','Angoothe wali sabse moti hoti hai.','Zyada chalne se stress fracture; 5th ke base ka fracture.');
+add('fph','Phalanges (pair)','Pair ki ungliyon ki haddiyan',28,'Pair ka panja','','Santulan aur aage dhakelne me madad.','Haath jaisi hi ginti: angoothe me 2, baaki me 3.','Thokar lagne se ungli tootna.');
+/* Group (ginti me dobara nahi jude) */
+add('cranium','Cranium','Khopdi ka dabba',8,'Khopdi','','Dimaag ko chaaron taraf se bachata hai.','8 haddiyan suture naam ke jodon se judi hain.','Sir ki chot; helmet isi ko bachata hai.','skull',1);
+add('face','Facial bones','Chehre ki haddiyan',14,'Chehra','','Chehre ka aakaar, aankh, naak aur muh ko sahara.','Chehre me 14 haddiyan hoti hain.','Accident me naak, gaal ya jabde ka fracture.','skull',1);
+add('carpals','Carpals','Kalai ki 8-8 haddiyan',16,'Kalai','','Kalai ko lachak deti hain.','Har kalai me do qataar me 8 chhoti haddiyan.','Scaphoid fracture aur carpal tunnel ki dikkat.','hand',1);
+add('tarsals','Tarsals','Takhne aur edi ki haddiyan',14,'Pair ka panja','','Wazan sambhalti hain aur arch banati hain.','Har pair me 7 tarsal haddiyan.','Moch aur fracture.','foot',1);
+
+/* ---------- Shape helpers ---------- */
+const P=d=>new Path2D(d);
+const mir=p=>{const q=new Path2D();q.addPath(p,new DOMMatrix([-1,0,0,1,400,0]));return q};
+const el=(x,y,rx,ry,rot=0)=>{const p=new Path2D();p.ellipse(x,y,rx,ry,rot,0,Math.PI*2);return p};
+const rr=(x,y,w,h,r)=>P(`M${x+r} ${y}H${x+w-r}Q${x+w} ${y} ${x+w} ${y+r}V${y+h-r}Q${x+w} ${y+h} ${x+w-r} ${y+h}H${x+r}Q${x} ${y+h} ${x} ${y+h-r}V${y+r}Q${x} ${y} ${x+r} ${y}Z`);
+/* lambi haddi: patla beech, chaude sire */
+function long(x1,y1,x2,y2,w,e1,e2){
+  const dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy),ux=dx/L,uy=dy/L,nx=-uy,ny=ux;
+  const a=(t,h)=>`${x1+dx*t+nx*h} ${y1+dy*t+ny*h}`;
+  const c1=Math.min(e1*.3,L*.12)/L,c2=Math.min(e2*.3,L*.12)/L;
+  return P(`M${a(0,e1/2)}C${a(.1,e1/2)} ${a(.14,w/2)} ${a(.28,w/2)}L${a(.72,w/2)}C${a(.86,w/2)} ${a(.9,e2/2)} ${a(1,e2/2)}Q${a(1+c2,e2/4)} ${a(1,0)}Q${a(1+c2,-e2/4)} ${a(1,-e2/2)}C${a(.9,-e2/2)} ${a(.86,-w/2)} ${a(.72,-w/2)}L${a(.28,-w/2)}C${a(.14,-w/2)} ${a(.1,-e1/2)} ${a(0,-e1/2)}Q${a(-c1,-e1/4)} ${a(0,0)}Q${a(-c1,e1/4)} ${a(0,e1/2)}Z`);
+}
+const canal=(x1,y1,x2,y2,w)=>({p:P(`M${x1+(x2-x1)*.22} ${y1+(y2-y1)*.22}L${x1+(x2-x1)*.78} ${y1+(y2-y1)*.78}`),w:w*.34});
+
+/* ---------- Scenes ---------- */
+function makeScene(w,h){
+  const S={w,h,bones:[],holes:[],soft:[],text:[],boxes:[]};
+  S.add=(id,paths,cx,cy,o={})=>S.bones.push(Object.assign({id,paths:[].concat(paths),cx,cy},o));
+  S.pair=(id,paths,cx,cy,o={})=>{paths=[].concat(paths);S.add(id,paths,cx,cy,o);const oo=Object.assign({},o);if(o.canal)oo.canal={p:mir(o.canal.p),w:o.canal.w};S.add(id,paths.map(mir),400-cx,cy,oo)};
+  S.lb=(id,x1,y1,x2,y2,wd,e1,e2,label,mirror)=>{const o={canal:canal(x1,y1,x2,y2,wd),label};(mirror?S.pair:S.add)(id,long(x1,y1,x2,y2,wd,e1,e2),(x1+x2)/2,(y1+y2)/2,o)};
+  S.limb=(x1,y1,x2,y2,wd)=>S.soft.push({p:P(`M${x1} ${y1}L${x2} ${y2}`),w:wd});
+  S.blob=p=>S.soft.push({p});
+  return S;
+}
+const FING=['Angootha','Tarjani (index)','Beech wali ungli','Anaamika (ring)','Chhoti ungli'];
+const TOE=['Angootha','Doosri ungli','Teesri ungli','Chauthi ungli','Chhoti ungli'];
+
+function bodyScene(){
+  const S=makeScene(400,752);
+  S.blob(el(200,68,45,55));
+  S.blob(P('M182 105V130C170 138 140 134 124 152C122 175 138 190 140 215C142 250 150 270 148 295C144 320 132 340 134 370L196 392H204L266 370C268 340 256 320 252 295C250 270 258 250 260 215C262 190 278 175 276 152C260 134 230 138 218 130V105Z'));
+  for(const s of[1,-1]){const X=x=>200+s*(x-200);
+    S.limb(X(138),165,X(118),278,38);S.limb(X(118),278,X(101),388,29);S.blob(el(X(96),432,27,52,s*.18));
+    S.limb(X(162),358,X(175),505,56);S.limb(X(175),505,X(177),665,40);S.blob(el(X(174),704,30,42));}
+
+  S.pair('scapula',P('M136 150L168 152Q172 156 168 164L158 208Q152 212 148 204L139 172Q130 160 136 150Z'),150,180);
+  S.add('cranium',P('M165 70C160 38 178 24 200 24C222 24 240 38 235 70C236 80 230 84 226 86L220 92H180L174 86C170 84 164 80 165 70Z'),200,45);
+  S.add('face',[P('M180 84Q188 80 196 88L200 92L204 88Q212 80 220 84L218 100Q200 106 182 100Z'),P('M167 74Q176 80 182 86L173 91Z'),mir(P('M167 74Q176 80 182 86L173 91Z'))],200,96);
+  S.holes.push(el(187,71,10,9),el(213,71,10,9),P('M200 76L194 89Q200 93 206 89Z'));
+  for(let i=0;i<7;i++)S.add('cervical',rr(192-i*.5,106+i*5.1,16+i,4.2,2),200,108+i*5.1,{label:'C'+(i+1)+(i==0?' (Atlas)':i==1?' (Axis)':'')});
+  S.add('mandible',P('M171 82L176 99Q180 112 192 116Q200 119 208 116Q220 112 224 99L229 82H222L218 98Q214 105 200 106Q186 105 182 98L178 82Z'),200,112);
+  S.add('hyoid',P('M189 119Q200 130 211 119L207 118Q200 124 193 118Z'),200,122);
+  for(let i=0;i<12;i++){const y=142+i*9;S.add('thoracic',[rr(191-i*.3,y,18+i*.6,7.4,2.5),el(200,y+4,2.4,3)],200,y+4,{label:'T'+(i+1)});}
+  for(let i=0;i<5;i++){const y=251+i*11,w=24+i*1.6;S.add('lumbar',[rr(200-w/2,y,w,9,3),rr(200-w/2-7,y+3,w+14,2.6,1.3),el(200,y+5,2.6,3.6)],200,y+5,{label:'L'+(i+1)});}
+  const hw=[24,35,43,49,53,56,58,59,58,55,46,34],ex=[19,24,28,33,37,40,43,46,49,49],ey=[157,171,183,195,206,217,228,238,247,254],att=[154,167,177,187,196,204,210];
+  for(let i=0;i<12;i++){
+    const y=146+i*9,w=hw[i],fl=i>9,x=fl?(i==10?48:33):ex[i],e=fl?(i==10?258:259):ey[i];
+    const rib=P(`M208 ${y}C${200+w*.85} ${y-9} ${200+w*1.22} ${y+10} ${200+(fl?x:w*.95)} ${fl?e-6:(y+e)/2+5}`+(fl?`L${200+x-3} ${e}`:`Q${200+w*.8} ${e+1} ${200+x} ${e}`));
+    const lab=`Pasli ${i+1} (${i<7?'true rib':fl?'floating rib':'false rib'})`;
+    for(const s of[0,1]){S.add('ribs',s?mir(rib):rib,s?200-w*.8:200+w*.8,y+9,{stroke:4.4,label:lab});}
+    if(!fl){const c=i<7?P(`M${200+x} ${e}Q${200+x*.6} ${att[i]+4} 206 ${att[i]}`):P(`M${200+x} ${e}Q${200+x*.6} ${e-6} ${200+ex[i-1]*.55} ${ey[i-1]-6}`);
+      S.soft.push({p:c,w:2.5,cart:1},{p:mir(c),w:2.5,cart:1});}
+  }
+  S.add('sternum',[P('M189 148H211L207 166H193Z'),rr(194.5,167,11,45,4),P('M197 213H203L200 225Z')],200,185);
+  const cl=P('M193 147C180 140 171 151 158 147C149 143 142 143 136 145L136 150C143 148 149 149 157 153C172 159 180 148 193 154Z');
+  S.pair('clavicle',cl,165,149);
+  S.add('sacrum',P('M180 307H220L210 340L204 348H196L190 340Z'),200,322);
+  for(const y of[314,323,332])S.holes.push(el(193,y,2,2),el(207,y,2,2));
+  S.add('coccyx',P('M196 349H204L201.5 363H198.5Z'),200,356);
+  const hip=P('M186 306C176 295 152 288 138 299C131 307 137 317 145 323C149 332 144 343 147 354C149 366 160 372 160 382C164 393 179 391 183 382C187 376 192 373 198 372V360C190 358 181 352 177 345C175 337 185 334 187 327ZM176 368C169 368 167 374 168 379C170 385 182 381 182 375C182 370 180 368 176 368Z');
+  S.pair('hip',hip,152,312,{eo:1});
+
+  S.pair('humerus',[long(133,166,118,274,11,18,27),el(137,161,11,11)],126,218,{canal:canal(133,166,118,274,11)});
+  S.lb('radius',112,287,97,381,7,11,17,'',1);
+  S.lb('ulna',125,280,111,379,7,16,9,'',1);
+  S.pair('carpals',[[95,389],[102,390],[109,389],[113,386],[89,397],[96,398],[103,398],[109,397]].map(([x,y])=>el(x,y,3.6,3.9)),100,394);
+  const mc=[[88,400,74,421],[93,404,87,436],[99,405,96,439],[105,404,105,436],[110,401,115,431]];
+  const ph=[[[72,424,66,437],[65,440,61,450]],[[86,440,83,456],[83,459,81,470],[81,473,80,482]],[[96,443,95,461],[95,464,94,477],[94,480,94,490]],[[106,440,108,457],[108,460,109,472],[109,475,110,483]],[[116,435,119,447],[119,450,121,458],[121,461,122,469]]];
+  mc.forEach((m,i)=>S.lb('mc',...m,3.6,5.6,5.6,FING[i],1));
+  ph.forEach((f,i)=>f.forEach(b=>S.lb('hph',...b,2.8,4.8,4,FING[i],1)));
+
+  S.pair('femur',[long(148,366,175,499,13,20,30),el(160,353,10,10),P('M142 366L156 348L166 360L154 378Z')],160,432,{canal:canal(148,366,175,499,13)});
+  S.pair('patella',el(175,505,9,10),175,505);
+  S.lb('tibia',177,515,181,662,13,31,21,'',1);
+  S.lb('fibula',161,524,166,668,5.5,11,11,'',1);
+  S.pair('tarsals',[el(179,673,9,7),el(169,682,7,8),el(183,684,7,5),el(164,692,5,5),el(172,693,5,5),el(180,694,5,5),el(188,693,4,5)],176,682);
+  [[163,699,154,719],[169,700,163,722],[175,700,172,724],[181,700,182,725],[187,699,192,724]].forEach((m,i)=>{
+    const t=TOE[4-i];S.lb('mt',...m,i==4?5:3.6,i==4?8:5.6,i==4?8:5.6,t,1);
+    const [,,x,y]=m,d=(x-175)*.12;
+    S.lb('fph',x+d*.3,y+3,x+d,y+10,3,i==4?7:5,4,t,1);
+    S.lb('fph',x+d*1.3,y+12,x+d*1.9,y+18,2.6,i==4?6:4,3.4,t,1);
+  });
+  return S;
+}
+
+function handScene(){
+  const S=makeScene(400,640);
+  S.limb(135,475,66,362,62);S.limb(66,362,20,250,46);
+  [[154,440,134,300,103,96],[196,430,194,288,190,54],[228,436,250,302,283,84],[250,450,298,334,359,170]].forEach((f,i)=>{S.limb(f[0],f[1],f[2],f[3],i==3?48:52);S.limb(f[2],f[3],f[4],f[5],i==3?40:46)});
+  S.blob(P('M92 420L122 300H262L318 372L288 520L292 660H112L118 520Z'));
+  S.lb('radius',152,680,158,546,42,52,84);
+  S.lb('ulna',257,680,250,548,28,34,42);
+  S.add('scaphoid',P('M129 520C123 500 140 484 159 483C169 486 165 496 172 504C177 520 167 533 150 533C139 533 131 531 129 520Z'),150,510);
+  S.add('lunate',P('M176 500C184 488 204 488 212 500C218 516 208 533 194 533C180 533 171 518 176 500Z'),194,512);
+  S.add('triquetrum',P('M217 492L244 488C257 500 251 524 236 529C222 529 213 514 217 492Z'),232,506);
+  S.add('pisiform',el(248,515,10,12),248,515);
+  S.add('trapezium',P('M107 462C105 446 126 439 140 450L147 473C141 485 120 487 111 478Z'),124,464);
+  S.add('trapezoid',P('M146 449Q158 442 168 446L175 474Q164 482 152 480Z'),160,463);
+  S.add('capitate',P('M178 440C190 431 211 433 213 448L209 466C215 478 207 491 194 489C180 489 175 476 178 466Z'),195,461);
+  S.add('hamate',[P('M218 439L244 448C251 464 245 479 232 483C218 485 211 470 216 457Z'),el(232,468,5,9)],232,461);
+  [[118,442,68,364,17,32,29],[153,436,135,302,16,31,27],[196,426,194,290,16,32,27],[227,434,249,304,15,28,26],[247,444,297,335,15,29,25]].forEach((m,i)=>S.lb('mc',...m,FING[i]+' ki hatheli haddi (metacarpal '+(i+1)+')'));
+  const ph=[[[61,353,35,297,15,27,20],[32,286,21,252,9,19,14]],
+    [[133,291,119,205,13,26,19],[117,194,109,141,11,21,17],[108,131,103,96,8,17,12]],
+    [[194,278,192,177,14,27,20],[192,166,191,103,12,22,18],[191,93,190,53,8,18,13]],
+    [[251,292,265,199,13,26,19],[268,188,277,129,11,21,17],[278,119,283,83,8,17,12]],
+    [[301,323,329,259,12,23,17],[333,249,347,209,10,18,14],[350,200,360,170,7,15,11]]];
+  ph.forEach((f,i)=>f.forEach((b,j)=>{const pos=j==0?'proximal (neeche wali)':j==f.length-1?'distal (naakhoon wali)':'middle (beech wali)';S.lb('hph',...b,FING[i]+', '+pos)}));
+  return S;
+}
+
+function footScene(){
+  const S=makeScene(400,640);
+  [[128,346,98,226,80,86,66],[164,358,135,75,0,0,44],[194,352,200,90,0,0,44],[226,390,256,122,0,0,42],[258,398,313,170,0,0,42]].forEach((t,i)=>{
+    if(!i){S.limb(128,370,98,226,76);S.limb(98,226,79,88,62)}else S.limb(t[0],t[1],t[2],t[3],t[6]);});
+  S.blob(P('M92 300L130 220L260 240L292 300L290 430C290 500 272 530 268 580C262 650 156 650 148 580C142 500 96 440 92 380Z'));
+  S.add('calcaneus',P('M170 530C158 556 158 600 186 621C214 634 245 614 247 580C251 540 241 506 233 481C214 472 196 488 180 508Z'),204,578);
+  S.add('talus',P('M149 470C149 447 172 435 196 439C221 444 227 470 215 494C204 517 180 523 166 511C153 500 149 488 149 470Z'),184,476);
+  S.add('navicular',P('M126 419C146 405 184 408 207 418C211 431 201 439 186 436C164 434 150 441 134 447C121 445 119 429 126 419Z'),164,424);
+  S.add('cuboid',P('M213 406Q236 396 258 401L267 454C255 471 232 472 222 459Z'),240,434);
+  S.add('cunm',P('M110 358Q128 346 146 353L150 402Q134 414 119 413Z'),130,382);
+  S.add('cuni',P('M151 366Q163 359 176 364L178 403Q166 408 154 405Z'),164,384);
+  S.add('cunl',P('M180 361Q194 354 208 358L212 402Q198 411 183 407Z'),196,382);
+  [[128,344,99,228,24,40,36],[164,356,148,206,13,25,21],[194,350,196,214,13,25,21],[226,390,240,234,13,26,21],[257,398,287,259,14,36,22]].forEach((m,i)=>S.lb('mt',...m,TOE[i]+' ka metatarsal '+(i+1)));
+  const ph=[[[96,214,86,143,22,34,30],[84,130,78,88,17,29,21]],
+    [[147,193,141,139,11,21,17],[140,128,137,103,10,17,15],[136,93,134,72,8,14,11]],
+    [[197,200,198,150,11,21,17],[198,139,199,116,10,17,15],[199,106,200,86,8,14,11]],
+    [[241,221,248,177,11,21,17],[249,167,253,146,10,16,14],[254,136,257,118,8,14,11]],
+    [[290,246,301,212,11,21,17],[303,203,308,188,9,15,13],[310,180,314,166,7,13,10]]];
+  ph.forEach((f,i)=>f.forEach((b,j)=>{const pos=j==0?'proximal':j==f.length-1?'distal':'middle';S.lb('fph',...b,TOE[i]+', '+pos)}));
+  return S;
+}
+
+function skullScene(){
+  const S=makeScene(400,648);
+  S.blob(P('M200 18C112 18 62 84 66 180C68 250 82 290 90 340C104 402 150 438 200 438C250 438 296 402 310 340C318 290 332 250 334 180C338 84 288 18 200 18Z'));
+  S.pair('parietal',P('M88 134C94 70 132 30 198 28V44C150 46 110 78 105 142Z'),112,80);
+  S.add('frontal',P('M106 142C110 80 150 46 200 45C250 46 290 80 294 142L290 178C270 168 252 164 234 171L214 190L200 186L186 190L166 171C148 164 130 168 110 178Z'),200,105);
+  S.pair('temporal',P('M87 135L104 143L108 176L92 178L96 236L106 268L91 281C73 250 68 185 87 135Z'),86,200);
+  S.pair('sphenoid',[P('M93 179L112 181L117 224L97 235Z')],104,204);
+  S.holes.push(el(148,208,31,26),el(252,208,31,26));
+  S.pair('sphenoid',P('M130 198Q150 200 160 213L137 221Z'),144,210);
+  S.pair('ethmoid',P('M181 192L195 199L195 228L184 219Z'),188,204);
+  S.pair('lacrimal',el(178,219,5,10),178,219);
+  S.pair('nasal',P('M196 193H199.5V238L186 235C188 220 194 208 196 193Z'),193,224);
+  S.pair('zygomatic',P('M97 237L118 214Q116 238 136 242L170 246L153 264L129 282L105 270Z'),122,256);
+  S.pair('maxilla',[P('M170 246Q180 238 186 237L189 251C176 266 171 292 189 298L199 294V343C172 343 148 337 135 322L137 290L130 282L153 264Z'),...[0,1,2,3,4].map(i=>rr(146+i*11,343,9,18-(4-i)*1.4,3))],156,306);
+  S.holes.push(P('M200 240L181 270Q175 292 190 297L200 293L210 297Q225 292 219 270Z'));
+  S.pair('concha',P('M182 276Q192 267 195 280Q192 291 184 288Z'),187,280);
+  S.add('vomer',P('M200 258L205 277L202 293H198L195 277Z'),200,278);
+  S.add('mandible',[P('M95 262L112 269L122 330C134 356 160 379 200 381C240 379 266 356 278 330L288 269L305 262L299 344C282 396 244 423 200 425C156 423 118 396 101 344Z'),...[0,1,2,3,4,5,6,7,8,9].map(i=>rr(146+i*11,364,9,14,3))],200,405);
+  const box=(x,y,t)=>{S.boxes.push(rr(x,y,175,90,8));S.text.push([t,x+8,y+16])};
+  box(20,450,'Occipital (peeche se)');box(205,450,'Palatine (andar se)');box(20,550,'Kaan: hathoda, nihai, rakaab');box(205,550,'Hyoid (gala)');
+  S.add('occipital',P('M50 527C47 482 76 470 107 470C138 470 167 482 164 527Q107 542 50 527ZM107 502C97 502 93 508 93 513C93 519 100 523 107 523C114 523 121 519 121 513C121 508 117 502 107 502Z'),107,490,{eo:1});
+  const pl=P('M258 474H270V510H290V525H258Z'),pr=new Path2D();pr.addPath(pl,new DOMMatrix([-1,0,0,1,584,0]));
+  S.add('palatine',[pl,pr],292,505);
+  S.add('malleus',[el(52,585,9,9),P('M49 591L56 593L50 630L45 628Z')],52,600,{tag:1});
+  S.add('incus',[el(93,586,13,10),P('M94 592L104 592L112 625L104 628Z')],98,596);
+  S.add('stapes',P('M140 620L146 592Q156 576 166 592L172 620ZM149 612H163L160 595Q156 590 152 595Z'),156,605,{eo:1});
+  S.add('hyoid',P('M245 578Q250 626 292 628Q335 626 340 578L328 581Q322 606 292 609Q262 606 257 581Z'),292,616);
+  return S;
+}
+
+/* ---------- App ---------- */
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d'),stage=$('stage');
+const hit=document.createElement('canvas').getContext('2d');
+const MK={body:bodyScene,skull:skullScene,hand:handScene,foot:footScene},cache={};
+const scene=v=>cache[v]||(cache[v]=MK[v]());
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const st={view:'body',mode:'lens',sel:null,selB:null};
+let W=0,H=0,dpr=1,fit={s:1,x:0,y:0},skin,xray,photo=null,photoX=null,adj={x:0,y:0,s:1,r:0},lens={x:.5,y:.27},panY=0,prog=0,t0=0,queued=false,dragBone=false;
+
+const mkc=(w,h)=>{const c=document.createElement('canvas');c.width=Math.max(1,w);c.height=Math.max(1,h);return c};
+function drawSoft(g,S,fill){
+  g.fillStyle=g.strokeStyle=fill;g.lineCap='round';
+  for(const o of S.soft){if(o.cart)continue;if(o.w){g.lineWidth=o.w;g.stroke(o.p)}else g.fill(o.p)}
+}
+function buildLayers(){
+  const S=scene(st.view),k=fit.s*dpr,cw=Math.ceil(S.w*k),ch=Math.ceil(S.h*k);
+  /* silhouette */
+  const sil=mkc(cw,ch),a=sil.getContext('2d');a.setTransform(k,0,0,k,0,0);drawSoft(a,S,'#3d6076');
+  skin=mkc(cw,ch);let g=skin.getContext('2d');g.globalAlpha=.62;g.drawImage(sil,0,0);g.globalAlpha=1;g.setTransform(k,0,0,k,0,0);labels(g,S);
+  /* x-ray */
+  xray=mkc(cw,ch);g=xray.getContext('2d');g.globalAlpha=.13;g.drawImage(sil,0,0);g.globalAlpha=1;g.setTransform(k,0,0,k,0,0);
+  labels(g,S);g.lineCap=g.lineJoin='round';
+  for(const o of S.soft)if(o.cart){g.strokeStyle='rgba(170,205,230,.22)';g.lineWidth=o.w;g.stroke(o.p)}
+  g.shadowColor='rgba(140,205,255,.55)';
+  S.bones.forEach(b=>{
+    for(const p of b.paths){
+      g.shadowBlur=5*k;
+      if(b.stroke){g.strokeStyle='rgba(206,232,252,.62)';g.lineWidth=b.stroke;g.stroke(p)}
+      else{g.fillStyle='rgba(188,218,244,.5)';g.fill(p,b.eo?'evenodd':'nonzero');g.shadowBlur=0;g.strokeStyle='rgba(236,248,255,.85)';g.lineWidth=1;g.stroke(p)}
+    }
+    g.shadowBlur=0;
+    if(b.canal){g.strokeStyle='rgba(6,16,28,.34)';g.lineWidth=b.canal.w;g.stroke(b.canal.p)}
+    if(b.id==='cranium')holes(g,S);
+    if(b.id==='sphenoid'&&b.cx<120)holes(g,S);
+  });
+  if(st.view==='body'){g.strokeStyle='rgba(8,20,32,.55)';g.lineWidth=.8;g.stroke(P('M182 99Q200 104 218 99M188 96v7M194 97v7M200 98v7M206 97v7M212 96v7'))}
+}
+function holes(g,S){g.save();g.shadowBlur=0;g.fillStyle='rgba(3,10,18,.78)';for(const h of S.holes)g.fill(h);g.restore()}
+function labels(g,S){
+  g.strokeStyle='#2b465c';g.lineWidth=1;for(const b of S.boxes)g.stroke(b);
+  g.fillStyle='#8aa4b8';g.font='11px system-ui,sans-serif';for(const[t,x,y]of S.text)g.fillText(t,x,y);
+}
+function resize(){
+  const r=stage.getBoundingClientRect();if(!r.width||!r.height)return;
+  W=stage.clientWidth;H=stage.clientHeight;dpr=Math.min(2,devicePixelRatio||1);
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+  refit();
+}
+function refit(){
+  const S=scene(st.view),s=Math.min((W-12)/S.w,(H-12)/S.h);
+  fit={s,x:(W-S.w*s)/2,y:(H-S.h*s)/2};buildLayers();draw();
+}
+/* scene -> screen */
+function matrix(){
+  const S=scene(st.view),m=new DOMMatrix().translate(0,panY);
+  if(st.mode==='photo')m.translateSelf(W/2+adj.x,H/2+adj.y).rotateSelf(adj.r).scaleSelf(adj.s).translateSelf(-W/2,-H/2);
+  return m.translateSelf(fit.x,fit.y).scaleSelf(fit.s);
+}
+function draw(){if(!queued){queued=true;requestAnimationFrame(render)}}
+function photoRect(img){const s=Math.min(W/img.width,H/img.height);return[(W-img.width*s)/2,(H-img.height*s)/2,img.width*s,img.height*s]}
+function putLayer(layer){
+  const S=scene(st.view);ctx.save();const m=matrix();
+  ctx.transform(m.a,m.b,m.c,m.d,m.e,m.f);ctx.drawImage(layer,0,0,S.w,S.h);ctx.restore();
+}
+function xrayView(){
+  const isP=st.mode==='photo';
+  if(isP&&photoX){ctx.fillStyle='#04090f';ctx.fillRect(0,0,W,H);ctx.drawImage(photoX,...photoRect(photoX))}
+  else{ctx.fillStyle='#071421';ctx.fillRect(0,0,W,H)}
+  putLayer(xray);
+}
+function render(now){
+  queued=false;if(!xray)return;
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const m=st.mode,lensOn=m==='lens'||m==='photo';
+  if(m==='photo'&&photo)ctx.drawImage(photo,...photoRect(photo));else if(m!=='full')putLayer(skin);
+  if(m==='full')xrayView();
+  else if(m==='sweep'){
+    if(!t0)t0=now;prog=calm?1:Math.min(1,(now-t0)/3600);
+    const y=prog*H;ctx.save();ctx.beginPath();ctx.rect(0,0,W,y);ctx.clip();xrayView();ctx.restore();
+    if(prog<1){const gr=ctx.createLinearGradient(0,y-36,0,y);gr.addColorStop(0,'rgba(70,212,238,0)');gr.addColorStop(1,'rgba(70,212,238,.35)');ctx.fillStyle=gr;ctx.fillRect(0,y-36,W,36);ctx.fillStyle='#46d4ee';ctx.fillRect(0,y-1,W,2);draw()}
+    badge(prog<1?'Scanning '+Math.round(prog*100)+'%':'Scan poora hua');
+  }
+  let box;
+  if(lensOn){
+    const sz=Math.min(+$('lensSize').value,Math.max(W,H)),x=lens.x*W-sz/2,y=lens.y*H-sz/2;box=[x,y,sz];
+    ctx.save();ctx.beginPath();ctx.rect(x,y,sz,sz);ctx.clip();xrayView();ctx.restore();
+  }
+  if(st.sel)highlight();
+  if(box){const[x,y,z]=box,c=20;ctx.strokeStyle='#46d4ee';ctx.lineWidth=1;ctx.globalAlpha=.45;ctx.strokeRect(x,y,z,z);ctx.globalAlpha=1;ctx.lineWidth=3;ctx.beginPath();
+    for(const[px,py,dx,dy]of[[x,y,1,1],[x+z,y,-1,1],[x,y+z,1,-1],[x+z,y+z,-1,-1]]){ctx.moveTo(px+dx*c,py);ctx.lineTo(px,py);ctx.lineTo(px,py+dy*c)}ctx.stroke()}
+  if(m==='photo'&&!photo)badge('Camera ya Gallery se photo lagao');
+}
+function badge(t){ctx.font='600 12px system-ui,sans-serif';const w=ctx.measureText(t).width+16;ctx.fillStyle='rgba(4,9,15,.85)';ctx.fillRect(8,8,w,24);ctx.fillStyle='#46d4ee';ctx.fillText(t,16,24)}
+function matches(b){return st.selB?b===st.selB:(b.id===st.sel)}
+function highlight(){
+  ctx.save();const m=matrix();ctx.transform(m.a,m.b,m.c,m.d,m.e,m.f);ctx.lineJoin=ctx.lineCap='round';
+  for(const b of scene(st.view).bones){
+    if(b.id!==st.sel)continue;const main=matches(b);
+    for(const p of b.paths){
+      if(b.stroke){ctx.strokeStyle=main?'#ffb640':'rgba(255,182,64,.45)';ctx.lineWidth=b.stroke+(main?1:0);ctx.stroke(p)}
+      else{ctx.fillStyle=main?'rgba(255,182,64,.75)':'rgba(255,182,64,.3)';ctx.fill(p,b.eo?'evenodd':'nonzero');ctx.strokeStyle='#ffd08a';ctx.lineWidth=main?1.4:.7;ctx.stroke(p)}
+    }
+  }
+  ctx.restore();
+}
+function pick(px,py){
+  const inv=matrix().inverse(),q=inv.transformPoint({x:px,y:py}),B=scene(st.view).bones;
+  const unit=Math.hypot(inv.a,inv.b);
+  for(const tol of[0,5,10,16]){
+    for(let i=B.length-1;i>=0;i--){const b=B[i];
+      for(const p of b.paths){
+        hit.lineWidth=(b.stroke||0)+2*tol*unit;
+        if(!b.stroke&&hit.isPointInPath(p,q.x,q.y,b.eo?'evenodd':'nonzero'))return b;
+        if((b.stroke||tol)&&hit.isPointInStroke(p,q.x,q.y))return b;
+      }
+    }
+  }
+  return null;
+}
+function show(id,b){
+  const d=D[id];st.sel=id;st.selB=b||null;
+  $('dName').textContent=d.n;
+  $('dHi').textContent=d.h+(b&&b.label?' · '+b.label:'');
+  $('dChips').replaceChildren(...[(d.c>1?'Kul '+d.c:'Kul 1')+(d.g?' haddiyan':''),d.r,d.s].filter(Boolean).map(t=>{const s=document.createElement('span');s.textContent=t;return s}));
+  $('dWork').textContent=d.k;$('dFact').textContent=d.f;$('dHurt').textContent=d.i;
+  const z=d.g&&st.view!==d.v;$('zoomBtn').hidden=!z;
+  if(z)$('zoomBtn').textContent={skull:'Khopdi zoom karke har haddi dekho',hand:'Haath zoom karke har haddi dekho',foot:'Pair zoom karke har haddi dekho'}[d.v];
+  $('sheet').hidden=false;$('sheet').scrollTop=0;
+  keepVisible();draw();
+}
+function keepVisible(){
+  panY=0;if(st.mode==='photo')return;
+  const b=st.selB||scene(st.view).bones.find(x=>x.id===st.sel);if(!b)return;
+  const q=matrix().transformPoint({x:b.cx,y:b.cy}),over=Math.max(0,stage.getBoundingClientRect().bottom-$('sheet').getBoundingClientRect().top);
+  if(q.y>H-over-24){panY=-(q.y-Math.max(30,H-over-50));lens.y+=panY/H}
+}
+function closeSheet(){$('sheet').hidden=true;st.sel=st.selB=null;if(panY){lens.y-=panY/H;panY=0}draw()}
+function setView(v){
+  closeSheet();st.view=v;adj={x:0,y:0,s:1,r:0};$('pScale').value=100;$('pRot').value=0;
+  lens={x:.5,y:v==='body'?.27:v==='skull'?.3:.62};
+  press('views','view',v);t0=0;refit();
+}
+function setMode(m){
+  closeSheet();st.mode=m;t0=0;press('modes','mode',m);
+  $('cLens').hidden=!(m==='lens'||m==='photo');$('cPhoto').hidden=m!=='photo';$('cPhoto').style.display=m==='photo'?'contents':'';
+  $('again').hidden=m!=='sweep';$('cTap').hidden=m==='photo';
+  resize();draw();
+}
+function press(nav,key,val){for(const b of $(nav).children)b.setAttribute('aria-pressed',b.dataset[key]===val)}
+$('modes').onclick=e=>{const b=e.target.closest('button');if(b)setMode(b.dataset.mode)};
+$('views').onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset.view)};
+$('again').onclick=()=>{t0=0;draw()};
+$('lensSize').oninput=draw;
+$('pScale').oninput=e=>{adj.s=e.target.value/100;draw()};
+$('pRot').oninput=e=>{adj.r=+e.target.value;draw()};
+$('dragWhat').onclick=e=>{dragBone=!dragBone;e.target.textContent='Ungli se: '+(dragBone?'haddi':'scanner');e.target.setAttribute('aria-pressed',dragBone)};
+$('closeSheet').onclick=closeSheet;
+$('zoomBtn').onclick=()=>{const id=st.sel;setView(D[id].v)};
+
+/* touch: drag = scanner/haddi, tap = detail, do ungli = size aur ghumao (photo) */
+const pts=new Map();let start=null,moved=false,pinch=null;
+const at=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+cv.onpointerdown=e=>{
+  cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,at(e));
+  if(pts.size===1){start=at(e);moved=false}
+  else if(pts.size===2&&st.mode==='photo'){const[a,b]=[...pts.values()];pinch={d:Math.hypot(b.x-a.x,b.y-a.y)||1,a:Math.atan2(b.y-a.y,b.x-a.x),s:adj.s,r:adj.r};moved=true}
+};
+cv.onpointermove=e=>{
+  if(!pts.has(e.pointerId))return;const old=pts.get(e.pointerId),p=at(e);pts.set(e.pointerId,p);
+  if(pinch&&pts.size===2){const[a,b]=[...pts.values()];
+    adj.s=Math.max(.2,Math.min(3,pinch.s*Math.hypot(b.x-a.x,b.y-a.y)/pinch.d));
+    adj.r=pinch.r+(Math.atan2(b.y-a.y,b.x-a.x)-pinch.a)*180/Math.PI;
+    $('pScale').value=adj.s*100;$('pRot').value=adj.r;draw();return}
+  if(!moved&&Math.hypot(p.x-start.x,p.y-start.y)<7)return;moved=true;
+  if(st.mode==='photo'&&dragBone){adj.x+=p.x-old.x;adj.y+=p.y-old.y}
+  else{lens.x=Math.max(0,Math.min(1,p.x/W));lens.y=Math.max(0,Math.min(1,p.y/H))}
+  draw();
+};
+cv.onpointerup=e=>{
+  const single=pts.size===1;pts.delete(e.pointerId);if(pts.size<2)pinch=null;
+  if(!single||moved)return;
+  const p=at(e),b=pick(p.x,p.y);
+  if(st.mode==='lens'||st.mode==='photo'){lens.x=p.x/W;lens.y=p.y/H}
+  if(b)show(b.id,b);else closeSheet();
+};
+cv.onpointercancel=e=>{pts.delete(e.pointerId);pinch=null};
+
+/* photo: ek baar X-ray rang me badlo, phir sirf draw */
+function loadPhoto(file){
+  if(!file)return;const url=URL.createObjectURL(file),img=new Image();
+  img.onload=()=>{
+    const k=Math.min(1,1200/Math.max(img.width,img.height)),a=mkc(Math.round(img.width*k),Math.round(img.height*k)),b=mkc(a.width,a.height);
+    a.getContext('2d').drawImage(img,0,0,a.width,a.height);
+    const g=b.getContext('2d');g.drawImage(a,0,0);
+    const d=g.getImageData(0,0,b.width,b.height),x=d.data;
+    for(let i=0;i<x.length;i+=4){const v=(x[i]*.3+x[i+1]*.59+x[i+2]*.11)*.42;x[i]=v*.45;x[i+1]=v*.8;x[i+2]=v*1.15+14}
+    g.putImageData(d,0,0);photo=a;photoX=b;URL.revokeObjectURL(url);
+    dragBone=true;$('dragWhat').textContent='Ungli se: haddi';$('dragWhat').setAttribute('aria-pressed',true);draw();
+  };
+  img.onerror=()=>{URL.revokeObjectURL(url);$('cTap').hidden=false;$('cTap').textContent='Yeh photo nahi khuli. Dusri JPG ya PNG chuno.'};
+  img.src=url;
+}
+$('cam').onchange=$('gal').onchange=e=>loadPhoto(e.target.files[0]);
+
+/* list */
+const ORDER=['Khopdi','Chehra','Kaan','Gala','Reedh','Chhati','Kandha','Haath','Kalai','Pelvis','Pair','Pair ka panja'];
+function buildList(q){
+  q=q.trim().toLowerCase();const out=[];
+  for(const r of ORDER){
+    const items=Object.values(D).filter(d=>!d.g&&d.r===r&&(d.n+' '+d.h+' '+d.r).toLowerCase().includes(q));
+    if(!items.length)continue;
+    const h=document.createElement('h3');h.textContent=r+' ('+items.reduce((s,d)=>s+d.c,0)+')';out.push(h);
+    for(const d of items){const b=document.createElement('button'),a=document.createElement('span'),s=document.createElement('small'),n=document.createElement('span');
+      a.textContent=d.n;s.textContent=d.h;a.append(s);n.textContent=d.c;b.append(a,n);b.onclick=()=>choose(d.id);out.push(b)}
+  }
+  if(!out.length){const p=document.createElement('p');p.textContent='Koi haddi nahi mili. English naam ya hissa likh kar dekho, jaise “Haath”.';out.push(p)}
+  $('rows').replaceChildren(...out);
+}
+function choose(id){
+  $('list').hidden=true;
+  if(st.mode==='sweep'||st.mode==='photo'&&!scene(st.view).bones.some(b=>b.id===id))setMode('lens');
+  if(!scene(st.view).bones.some(b=>b.id===id))setView(D[id].v);
+  const b=scene(st.view).bones.find(x=>x.id===id);
+  if(st.mode==='lens'){const q=matrix().transformPoint({x:b.cx,y:b.cy});lens={x:q.x/W,y:q.y/H}}
+  show(id,null);
+}
+$('openList').onclick=()=>{$('list').hidden=false;buildList($('q').value)};
+$('closeList').onclick=()=>$('list').hidden=true;
+$('q').oninput=e=>buildList(e.target.value);
+
+new ResizeObserver(resize).observe(stage);
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({view:st.view,mode:st.mode}));
+const boot=d=>{resize();if(d&&MK[d.view])setView(d.view);if(d&&d.mode)setMode(d.mode)};
+hot?.ready?hot.ready(boot):boot(hot?.data);
+</script>
+</body>
+</html>
